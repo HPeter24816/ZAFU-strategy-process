@@ -289,6 +289,16 @@ Each topic draft bundle must contain:
 - `drafts/{section_slug}__{topic_slug}.md`
 - `drafts/{section_slug}__{topic_slug}.sources.json`
 
+Minimum required fields for `drafts/{section_slug}__{topic_slug}.sources.json`:
+
+- `page_path`
+- `heading`
+- `block_type`
+- `record_ids`
+- `source_ids`
+- `page_spans`
+- `validation_ids`
+
 Each draft must already follow the local content model and template choice:
 
 - `guide`
@@ -386,7 +396,7 @@ The required final audit files are:
 
 - `source-index.json`: all source-level metadata after canonicalization
 - `duplicate-groups.json`: canonical source plus exact duplicates and variant candidates
-- `source-coverage.json`: one record per original PDF with status such as `covered`, `partially_reused`, `excluded`, `exact_duplicate`, or `variant_superseded`
+- `source-coverage.json`: one record per original PDF with status such as `covered`, `partially_reused`, `excluded`, `exact_duplicate`, `variant_pending`, or `variant_superseded`
 - `page-sources.json`: mapping from final page and subsection heading to `record_id` and source pages
 - `image-manifest.json`: provenance and mount point for every kept image
 
@@ -403,7 +413,7 @@ Minimum required fields for `source-coverage.json`:
 
 - `source_id`
 - `file_name`
-- `coverage_status`: `covered|partially_reused|excluded|exact_duplicate|variant_superseded`
+- `coverage_status`: `covered|partially_reused|excluded|exact_duplicate|variant_pending|variant_superseded`
 - `canonical_source_id`
 - `used_in_pages`
 - `reason`
@@ -497,7 +507,7 @@ Before completion:
 - All 32 base Markdown files exist.
 - Every source PDF is represented in `source-coverage.json`.
 - Exact duplicate groups identify canonical source and duplicate filenames.
-- Variant candidates remain distinct until explicitly resolved.
+- Variant candidates remain distinct until explicitly resolved, and any unresolved case is labeled `variant_pending` in `source-coverage.json`.
 - Every final topic page has 4 to 8 `##` headings.
 - Section pages remain overview and routing pages.
 - Final metadata fields match the local content model for the selected page type.
