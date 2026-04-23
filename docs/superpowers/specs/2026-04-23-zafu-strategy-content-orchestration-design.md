@@ -69,6 +69,7 @@ All intermediate machine-generated artifacts live under `.tmp-analysis/zafu-cont
 The main agent is the only writer for:
 
 - `src/content/strategy/zafu/**/index.md`
+- `src/content/strategy/zafu/**/details/**`
 - `src/content/strategy/zafu/**/assets/**`
 - `docs/superpowers/reports/zafu-content/**`
 
@@ -255,6 +256,11 @@ Mandatory validation categories:
 - Facts reused across multiple final pages
 - Facts with conflicting wording or conflicting numbers across sources
 
+Detection rule for multi-page reuse:
+
+- Multi-page reuse is detected after initial draft assembly by scanning `drafts/*.sources.json` for any `record_id` that fans out to more than one final page path or heading.
+- Any reused record that is not already validated must be sent through a validation backfill pass before Stage 6 final write.
+
 Facts that do not require mandatory validation:
 
 - Single-source stable overviews that are clearly descriptive rather than procedural
@@ -296,21 +302,32 @@ Each draft must already follow the local content model and template choice:
 
 Required metadata for each draft page:
 
+- `id`
 - `title`
 - `slug`
 - `section_slug`
 - `topic_slug`
 - `content_type`
+- `nav_l1`
+- `nav_l2`
+- `nav_l3`
 - `timeliness`
+- `status`
 - `audience`
 - `campus`
 - `stage`
 - `summary`
+- `keywords`
 - `source_docs`
 - `cross_verified_by`
 - `last_verified_at`
 
 Plus any type-specific required fields from the validation matrix below.
+
+Draft metadata derivation rules:
+
+- `status` is always `draft` inside `.tmp-analysis/zafu-content-orchestration/drafts/`.
+- `id`, `slug`, `nav_l1`, `nav_l2`, `nav_l3`, and `keywords` must be explicit in the draft bundle. They must not be left for implicit derivation during final write.
 
 Template validation matrix:
 
@@ -372,6 +389,15 @@ The required final audit files are:
 - `source-coverage.json`: one record per original PDF with status such as `covered`, `partially_reused`, `excluded`, `exact_duplicate`, or `variant_superseded`
 - `page-sources.json`: mapping from final page and subsection heading to `record_id` and source pages
 - `image-manifest.json`: provenance and mount point for every kept image
+
+Minimum required fields for `duplicate-groups.json`:
+
+- `group_id`
+- `canonical_source_id`
+- `exact_duplicate_source_ids`
+- `variant_candidate_source_ids`
+- `resolution_status`: `exact_only|variant_pending|variant_resolved`
+- `resolution_notes`
 
 Minimum required fields for `source-coverage.json`:
 
