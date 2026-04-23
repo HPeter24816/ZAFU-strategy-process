@@ -170,6 +170,8 @@ Required fields per source index record:
 - `image_heavy_pages`
 - `text_status_summary`
 
+`text_status_summary` may be initialized as `pending` in Stage 1 and must be finalized after Stage 2 page-text classification completes.
+
 Deduplication rules:
 
 - Exact hash duplicates are folded immediately into a canonical source group.
