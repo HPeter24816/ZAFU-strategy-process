@@ -179,6 +179,20 @@ Deduplication rules:
 
 For each canonical or variant source, extract per-page text and save cleaned page records under `.tmp-analysis/zafu-content-orchestration/page-text/`.
 
+Required fields per page-text record:
+
+- `source_id`
+- `source_file`
+- `page_number`
+- `raw_char_count`
+- `cleaned_char_count`
+- `text_status`: `clean_text|noisy_text|ocr_required|image_only|discarded_visual`
+- `cleaned_text`
+- `removed_patterns`
+- `needs_image_review`
+- `needs_ocr`
+- `likely_visual_type`
+
 Cleaning rules:
 
 - Remove recurring watermark and ad noise such as `wechat2pdf`, `print-online`, coupon links, duplicated footer text, and obvious export garbage.
@@ -296,6 +310,40 @@ Required metadata for each draft page:
 - `cross_verified_by`
 - `last_verified_at`
 
+Plus any type-specific required fields from the validation matrix below.
+
+Template validation matrix:
+
+- `guide`
+  Required blocks: `intro`, `table`, `faq`
+  Optional blocks: `warning`
+  Optional fields: `entry_links`
+- `service`
+  Required blocks: `intro`, `checklist`, `steps`, `table`, `faq`
+  Required fields: `contacts`, `entry_links`, `last_verified_at`
+- `process`
+  Required blocks: `intro`, `checklist`, `steps`, `warning`, `faq`
+  Required fields: `timeliness`, `effective_start`, `effective_end`
+- `topic`
+  Required blocks: `intro`, `table`, `warning`, `faq`
+  Recommended child types: `guide`, `service`, `notice`, `tool`
+- `notice`
+  Required blocks: `table`, `warning`
+  Required fields: `effective_start`, `effective_end`, `last_verified_at`
+- `map`
+  Project-specific rule: treat as a `guide` page specialized for spatial navigation
+  Required blocks: `intro`, `table`, `faq`
+  Optional blocks: `warning`
+- `tool`
+  Project-specific rule: concise entry page for systems or utility access
+  Required blocks: `intro`, `table`
+  Required fields: `entry_links`
+  Optional blocks: `steps`, `faq`, `warning`
+- `faq`
+  Project-specific rule: question-driven aggregation page
+  Required blocks: `intro`, `faq`
+  Optional blocks: `table`, `warning`
+
 Draft body rules:
 
 - Every `topic/index.md` draft has 4 to 8 `##` headings.
@@ -324,6 +372,39 @@ The required final audit files are:
 - `source-coverage.json`: one record per original PDF with status such as `covered`, `partially_reused`, `excluded`, `exact_duplicate`, or `variant_superseded`
 - `page-sources.json`: mapping from final page and subsection heading to `record_id` and source pages
 - `image-manifest.json`: provenance and mount point for every kept image
+
+Minimum required fields for `source-coverage.json`:
+
+- `source_id`
+- `file_name`
+- `coverage_status`: `covered|partially_reused|excluded|exact_duplicate|variant_superseded`
+- `canonical_source_id`
+- `used_in_pages`
+- `reason`
+
+Minimum required fields for `page-sources.json`:
+
+- `page_path`
+- `section_slug`
+- `topic_slug`
+- `heading`
+- `record_ids`
+- `source_ids`
+- `page_spans`
+- `validation_ids`
+
+Minimum required fields for `image-manifest.json`:
+
+- `image_id`
+- `source_id`
+- `source_file`
+- `page_number`
+- `crop_box`
+- `decision_reason`
+- `target_page_path`
+- `target_heading`
+- `final_rel_path`
+- `confidence`
 
 ## Content Placement Rules
 
@@ -366,6 +447,22 @@ Image file rules:
 - Final filenames use deterministic names such as `{topic_slug}-{source_id}-p{page}-{label}.png`
 - Final path is `src/content/strategy/zafu/{section_slug}/{topic_slug}/assets/`
 - Every kept image must have a source page and mounted heading recorded in `image-manifest.json`
+
+Required fields per `image-decisions/*.jsonl` record:
+
+- `image_id`
+- `source_id`
+- `source_file`
+- `page_number`
+- `visual_type`
+- `decision`: `keep|discard|needs_main_agent_review`
+- `decision_reason`
+- `crop_box`
+- `target_section_slug`
+- `target_topic_slug`
+- `target_heading`
+- `staging_path`
+- `confidence`
 
 ## Quality Gates
 
