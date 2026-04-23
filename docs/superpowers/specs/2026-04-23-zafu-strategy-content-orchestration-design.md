@@ -21,9 +21,12 @@ Use approach B: parallel extraction with main-agent consolidation and single-wri
 
 The main agent owns the final output and makes all final decisions. Subagents produce structured intermediate artifacts only. They do not directly edit the final `src/content/strategy/zafu/**/index.md` files, which prevents overwrite conflicts and formatting drift.
 
+Within that overall approach, Stage 2 uses a hybrid text pipeline: native PDF text extraction first, then selective pre-OCR on suspicious pages before formal fact extraction begins. OCR is an internal deterministic preprocessing step, not a separate operator stage, and it writes auditable intermediate artifacts under `.tmp-analysis/zafu-content-orchestration/`.
+
 Rejected alternatives:
 
 - Serial main-agent-only processing is simpler but too slow and context-heavy for about 40 PDFs and hundreds of pages.
+- Full-page OCR across every page is simpler to reason about operationally but too expensive and too noisy for already text-extractable PDFs.
 - Highly automated batch OCR/LLM processing is faster but riskier for source boundaries, page placement, image quality, and fact traceability.
 
 ## Deliverables
@@ -124,6 +127,8 @@ The transient workspace uses this structure:
   source-index.json
   duplicate-groups.json
   page-text/
+  ocr/
+  ocr-renders/
   extractions/
   validations/
   image-decisions/
@@ -137,6 +142,9 @@ Rules:
 - No artifact is append-only across multiple subagents. Each batch gets its own output file.
 - Final audit files are derived from this transient tree and written once by the main agent.
 - Exact duplicate PDFs are indexed but not dispatched for duplicate extraction work.
+- `page-text/` remains the only text input consumed by downstream extraction workers.
+- `ocr/` is an audit-only workspace for per-page OCR attempts, decisions, and failures.
+- `ocr-renders/` stores only the rendered page images that were actually sent to OCR.
 
 ## Execution Stages
 
@@ -182,6 +190,8 @@ Deduplication rules:
 
 For each canonical or variant source, extract per-page text and save cleaned page records under `.tmp-analysis/zafu-content-orchestration/page-text/`.
 
+Stage 2 is the last preprocessing step before formal extraction. It must automatically attempt OCR on suspicious pages during `extract-page-text` rather than relying on a separate manual prepass.
+
 Required fields per page-text record:
 
 - `source_id`
@@ -189,12 +199,18 @@ Required fields per page-text record:
 - `page_number`
 - `raw_char_count`
 - `cleaned_char_count`
+- `native_cleaned_char_count`
+- `ocr_cleaned_char_count`
 - `text_status`: `clean_text|noisy_text|ocr_required|image_only|discarded_visual`
 - `cleaned_text`
 - `removed_patterns`
 - `needs_image_review`
 - `needs_ocr`
 - `likely_visual_type`
+- `text_source`: `native|ocr|merged|empty`
+- `ocr_attempted`
+- `ocr_status`: `not_needed|used|fallback_native|failed|skipped_unconfigured`
+- `ocr_audit_rel_path`
 
 Cleaning rules:
 
@@ -202,11 +218,59 @@ Cleaning rules:
 - Preserve page numbers, labels, table content, button names, and office names.
 - Mark each page as one of `clean_text`, `noisy_text`, `ocr_required`, `image_only`, or `discarded_visual`.
 
-OCR fallback rules:
+Selective OCR trigger rules:
 
-- A page moves to `ocr_required` only when a required fact cannot be recovered from cleaned text or when an approved visual asset must be cropped from that page.
-- A page with fewer than 80 non-whitespace characters after cleaning and clear visual density should be flagged for manual image review.
-- OCR is not run on decorative or irrelevant pages.
+- `extract-page-text` must first run native PDF text extraction and initial cleaning for every page.
+- OCR is attempted automatically when any one of these conditions is true:
+  - cleaned text is empty
+  - cleaned text has fewer than 80 non-whitespace characters
+  - initial classification marks the page as `ocr_required` or `image_only`
+  - text quality collapses after noise removal, suggesting watermarks or export junk dominate the extracted text
+- OCR is not attempted on clearly decorative or irrelevant pages when deterministic heuristics can confidently classify them as non-informational visuals.
+- A page with fewer than 80 non-whitespace characters after all processing and clear visual density should still be flagged for image review.
+
+Text selection rules:
+
+- Native text remains the default when it is already usable and OCR does not provide a meaningful improvement.
+- OCR text is selected when it is deterministically better by coverage and character quality.
+- A merged result is allowed only when deterministic de-duplication can combine complementary native and OCR fragments without inventing text.
+- `cleaned_text` always stores the final selected text seen by downstream extraction workers.
+- `text_status` reflects the post-OCR result, not the pre-OCR suspicion state. A page may start as `ocr_required` and end as `clean_text` after OCR succeeds.
+- `ocr_required` and `image_only` therefore mean "OCR attempted or intentionally skipped and still insufficient for reliable extraction", not merely "OCR pending."
+
+OCR audit artifacts:
+
+- Every source processed in Stage 2 must emit a matching audit file under `.tmp-analysis/zafu-content-orchestration/ocr/{source_id}.jsonl`.
+- Pages that triggered OCR must render a deterministic PNG under `.tmp-analysis/zafu-content-orchestration/ocr-renders/{source_id}-p{page}.png`.
+- Pages that did not trigger OCR still receive a concise audit row explaining why OCR was not needed.
+
+Required fields per OCR audit record:
+
+- `source_id`
+- `source_file`
+- `page_number`
+- `trigger_reasons`
+- `render_rel_path`
+- `native_raw_text`
+- `native_cleaned_text`
+- `ocr_raw_text`
+- `ocr_cleaned_text`
+- `selected_text_source`
+- `selected_text`
+- `model`
+- `base_url`
+- `interface`: `chat.completions`
+- `status`: `not_needed|used|fallback_native|failed|skipped_unconfigured`
+- `error_message`
+
+OpenAI-compatible OCR execution rules:
+
+- OCR is performed through an OpenAI-compatible SDK client configured by `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL`.
+- The implementation must use the compatibility-oriented chat completions interface rather than relying on provider-specific responses APIs.
+- The OCR prompt must request plain transcription only. It must not summarize, normalize, or infer missing text.
+- Missing OCR configuration does not fail the batch. The page falls back to native extraction, and the audit row uses `skipped_unconfigured`.
+- OCR failures do not fail the batch. The page falls back to native extraction when possible, and the audit row records the failure.
+- OCR audit artifacts must never record `OPENAI_API_KEY`.
 
 ### Stage 3: Fact extraction
 
@@ -517,13 +581,16 @@ Before completion:
 - Every mandatory-validation fact has a corresponding validation record.
 - Images referenced in Markdown exist on disk.
 - Every kept image maps to one specific subsection and one source page.
+- Every processed source has both `page-text/{source_id}.jsonl` and `ocr/{source_id}.jsonl`.
+- Every page with `ocr_attempted=true` has a matching OCR audit row.
+- Every page with OCR status `used` or `failed` records the model, base URL, and final text-source decision.
 - No external material appears in final text.
 - No unsupported expansion or invented contact, time, location, URL, or policy appears.
 - No final page contains unresolved placeholders such as `TODO`, `TBD`, or missing source markers.
 
 ## Initial Source Findings
 
-The initial local scan found 40 PDF files under `doc/源材料`. Sampled PDFs were text-extractable through `pypdf` on the first three pages, but raw extraction is noisy because many files contain watermarks, export banners, coupon fragments, screenshots, and image-heavy layouts. That is why Stage 2 includes an explicit cleaning and visual-classification pass instead of assuming raw `pypdf` output is publication-ready evidence.
+The initial local scan found 40 PDF files under `doc/源材料`. Sampled PDFs were text-extractable through `pypdf` on the first three pages, but raw extraction is noisy because many files contain watermarks, export banners, coupon fragments, screenshots, and image-heavy layouts. That is why Stage 2 now uses a hybrid path: native extraction and cleaning for every page, followed by selective OCR on suspicious pages before formal extraction begins.
 
 Exact duplicate groups found by content hash:
 
@@ -542,7 +609,9 @@ After this design is approved, the next step is to create a concrete implementat
 - Skeleton file creation
 - PDF hashing and indexing
 - Page-text extraction and cleanup
-- Targeted OCR or image review fallback
+- Default automatic selective OCR during `extract-page-text`
+- OCR audit artifact generation under `ocr/` and `ocr-renders/`
+- OpenAI-compatible SDK configuration and failure handling
 - Extraction and validation artifact generation
 - Draft bundle generation
 - Final Markdown and asset writing
