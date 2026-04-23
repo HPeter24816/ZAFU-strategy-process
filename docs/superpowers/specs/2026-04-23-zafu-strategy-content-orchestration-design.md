@@ -1,6 +1,7 @@
 # ZAFU Strategy Content Orchestration Design
 
 Date: 2026-04-23
+Status: Implementation-ready
 
 ## Scope
 
@@ -12,24 +13,26 @@ The module follows the local navigation and content rules in:
 - `doc/内容模型与录入规范.md`
 - `doc/Agent内容整理工作单位.md`
 
-New-student-only content, including freshman registration and military training, is excluded from the current `/strategy/zafu` main structure. Long-term reusable facts from those PDFs, such as app usage, dormitory, transport, and logistics services, may be extracted into the relevant general topic page when the source page supports it. Excluded new-student-only content must still be recorded as covered or excluded so source coverage remains auditable.
+New-student-only content, including freshman registration and military training, is excluded from the current `/strategy/zafu` main structure. Long-term reusable facts from those PDFs, such as app usage, dormitory, transport, logistics services, and general campus navigation, may be extracted into the relevant general topic page only when the source page itself supports a non-new-student use case. Excluded new-student-only content must still be recorded as covered or excluded so source coverage remains auditable.
 
 ## Chosen Approach
 
 Use approach B: parallel extraction with main-agent consolidation and single-writer finalization.
 
-The main agent owns the final output and makes all final decisions. Subagents produce structured intermediate results only. They do not directly edit the final `src/content/strategy/zafu/**/index.md` files, which prevents overwrite conflicts and formatting drift.
+The main agent owns the final output and makes all final decisions. Subagents produce structured intermediate artifacts only. They do not directly edit the final `src/content/strategy/zafu/**/index.md` files, which prevents overwrite conflicts and formatting drift.
 
 Rejected alternatives:
 
 - Serial main-agent-only processing is simpler but too slow and context-heavy for about 40 PDFs and hundreds of pages.
-- Highly automated batch OCR/LLM processing is faster but riskier for source boundaries, image relevance, and conflict handling.
+- Highly automated batch OCR/LLM processing is faster but riskier for source boundaries, page placement, image quality, and fact traceability.
 
-## Output Structure
+## Deliverables
+
+### Final content tree
 
 The target structure is rooted at `src/content/strategy/zafu`.
 
-Required pages:
+Required base pages:
 
 - Module homepage: `index.md`
 - Five primary section homepages: `campus-guide`, `daily-life`, `service-hall`, `study-growth`, `digital-campus`
@@ -37,110 +40,355 @@ Required pages:
 - Secondary entry homepage: `topics/index.md`
 - Four secondary topic pages: `term-notices`, `holiday-stay`, `graduation-leaving`, `campus-notices`
 
+This is a total of 32 base Markdown files: `1 + 5 + 21 + 1 + 4`.
+
 The topic page is the main writing unit. Each `topic/index.md` must contain 4 to 8 second-level headings for page anchors. Section homepages only provide overview and routing. They must not duplicate detailed topic content.
 
-Assets are stored inside the corresponding topic directory under `assets/`. A `details/` page is created only when content is long, independent, and time-sensitive enough to justify a separate page.
+Assets are stored inside the corresponding topic directory under `assets/`. A `details/` page is created only when content is long, independently understandable, and time-sensitive enough to justify a separate child page.
 
-## Agent Roles
+### Repo-tracked audit package
 
-### Main Agent
+The workflow must also produce a committed audit package under `docs/superpowers/reports/zafu-content/`:
+
+- `source-index.json`
+- `duplicate-groups.json`
+- `source-coverage.json`
+- `page-sources.json`
+- `image-manifest.json`
+
+These files are the final audit surface for source coverage, deduplication, subsection traceability, and image provenance.
+
+### Transient working directory
+
+All intermediate machine-generated artifacts live under `.tmp-analysis/zafu-content-orchestration/`. This directory is for extraction, cleaning, validation, drafts, and staged image crops. It is not the final content output.
+
+## Write Scope and Agent Roles
+
+### Main agent
+
+The main agent is the only writer for:
+
+- `src/content/strategy/zafu/**/index.md`
+- `src/content/strategy/zafu/**/assets/**`
+- `docs/superpowers/reports/zafu-content/**`
 
 Responsibilities:
 
-- Build the full PDF index, including page count, duplicate groups, likely topic, and image-heavy pages.
-- Define and enforce the extraction schema.
-- Assign independent work to subagents by PDF batch, topic, image batch, or validation batch.
+- Create the 32-file base skeleton before substantive writing begins.
+- Build the full PDF index, including page count, hash, duplicate groups, likely topic candidates, text status, and image-heavy pages.
+- Define and enforce the intermediate artifact contracts in this document.
+- Assign independent work to subagents by PDF batch, topic group, image batch, or validation batch.
 - Fold exact duplicate PDFs into a canonical source while retaining duplicate evidence.
 - Decide final placement for reusable facts versus excluded new-student-only material.
 - Resolve conflicts using evidence from validation subagents.
-- Create final files, assets, and coverage records.
+- Approve images before they enter final `assets/`.
+- Create final files and audit package outputs.
 - Run the final quality gate before reporting completion.
 
-### Information Extraction Subagents
+### Information extraction subagents
 
-Each extraction subagent receives a bounded PDF batch or topic group. It returns structured facts and does not edit final files.
+Each extraction subagent receives a bounded PDF batch or topic group after source indexing is complete. It writes only JSON or JSONL artifacts under `.tmp-analysis/zafu-content-orchestration/extractions/`.
 
-Required output fields:
+It must not edit final Markdown, final audit files, or final assets.
 
-- Source file name
-- Page number or page range
-- Candidate topic
-- Extracted result
-- Tables, flows, time conditions, target audience, locations, contacts, entry paths, warnings, FAQ
-- Conflict points or weak evidence
-- Confidence
-- Suggested landing location: `topic`, `assets`, or `details`
-- Items requiring main-agent decision
+### Image decision subagents
 
-### Image Decision Subagents
+Image subagents inspect pages that contain maps, screenshots, process diagrams, window photos, or visually dense layouts. They write only JSON or JSONL decision files under `.tmp-analysis/zafu-content-orchestration/image-decisions/` and may stage crops under `.tmp-analysis/zafu-content-orchestration/crops/`.
 
-Image subagents inspect pages that contain maps, screenshots, process diagrams, window photos, or visually dense layouts.
+They do not copy files into final `assets/`.
 
-Required output fields:
+### Cross-validation subagents
 
-- Source file name
-- Page number or screenshot page
-- Visual type
-- Reason to keep or discard
-- Suggested crop region
-- Suggested filename
-- Suggested save path
-- Suggested mounted section
-- Confidence
-- Items requiring main-agent decision
+Validation subagents compare records that have already been extracted. They write only JSON or JSONL artifacts under `.tmp-analysis/zafu-content-orchestration/validations/`.
 
-Images are kept only when they directly support a specific page subsection. Decorative images, advertisements, redundant photos, and unsupported visuals are discarded.
+They validate facts, not whole pages.
 
-### Cross-Validation Subagents
+### Draft assembly subagents
 
-Validation subagents compare same-topic facts across multiple sources.
+Summary subagents generate draft `topic/index.md` content from extracted and validated records. They write only under `.tmp-analysis/zafu-content-orchestration/drafts/`.
 
-Required output fields:
+Each draft bundle includes:
 
-- Compared sources and pages
-- Fact under review
-- Duplicate, conflict, timeliness, or wording issue
-- Evidence chain
-- Suggested action: keep, merge, discard, or require review
-- Confidence
-- Main-agent decision needed
+- A Markdown draft file
+- A sidecar source map file that maps headings or blocks to extracted record IDs
 
-Overlapping facts require at least one validation pass before they become final text.
+They do not write final files.
 
-### Final Summary Subagents
+## Working Directories and File Contracts
 
-Summary subagents generate draft `topic/index.md` content, asset manifests, and `details/` candidates from already extracted and validated evidence.
+The transient workspace uses this structure:
 
-They must preserve source references in notes or comments for main-agent review. They do not write final files.
+```text
+.tmp-analysis/zafu-content-orchestration/
+  source-index.json
+  duplicate-groups.json
+  page-text/
+  extractions/
+  validations/
+  image-decisions/
+  crops/
+  drafts/
+```
 
-## Content Rules
+Rules:
 
-Facts must be source-backed and traceable to a PDF file and page. If a claim cannot be traced, it is omitted.
+- No subagent writes outside its assigned file inside this tree.
+- No artifact is append-only across multiple subagents. Each batch gets its own output file.
+- Final audit files are derived from this transient tree and written once by the main agent.
+- Exact duplicate PDFs are indexed but not dispatched for duplicate extraction work.
 
-Stable knowledge belongs in primary topic pages. Term, annual, temporary, or dated content belongs in `topics` or a `details/` page. Current-module pages should avoid turning a dated notice into a permanent fact unless the stable part is separately supported.
+## Execution Stages
 
-Topic pages should use clear guide-style prose, concise tables where useful, and FAQ only when the source material contains question-answer-style content or repeated practical concerns.
+### Stage 0: Skeleton lock-in
 
-New-student-only facts are excluded from final `/strategy/zafu` pages unless they also serve a general, non-new-student use case.
+Before substantive writing, create the 32 base Markdown files described in `doc/Agent内容整理工作单位.md`.
+
+Purpose:
+
+- Lock the final write scope early
+- Make missing-page verification trivial
+- Keep section homepages and topic pages distinct from the start
+
+At this stage the files may be stubs, but route ownership must be fixed.
+
+### Stage 1: Source intake and deduplication
+
+Scan every PDF under `doc/源材料` and build `source-index.json` plus `duplicate-groups.json`.
+
+Required fields per source index record:
+
+- `source_id`
+- `file_name`
+- `relative_path`
+- `sha256`
+- `page_count`
+- `duplicate_status`: `canonical|exact_duplicate|variant_candidate`
+- `canonical_source_id`
+- `likely_topics`
+- `contains_new_student_only_content`
+- `image_heavy_pages`
+- `text_status_summary`
+
+Deduplication rules:
+
+- Exact hash duplicates are folded immediately into a canonical source group.
+- Same-title files with different hash or page count remain separate as `variant_candidate` until validation resolves them.
+- Exact duplicates remain in the audit package but are skipped during further extraction dispatch.
+
+### Stage 2: Page text cleaning and visual classification
+
+For each canonical or variant source, extract per-page text and save cleaned page records under `.tmp-analysis/zafu-content-orchestration/page-text/`.
+
+Cleaning rules:
+
+- Remove recurring watermark and ad noise such as `wechat2pdf`, `print-online`, coupon links, duplicated footer text, and obvious export garbage.
+- Preserve page numbers, labels, table content, button names, and office names.
+- Mark each page as one of `clean_text`, `noisy_text`, `ocr_required`, `image_only`, or `discarded_visual`.
+
+OCR fallback rules:
+
+- A page moves to `ocr_required` only when a required fact cannot be recovered from cleaned text or when an approved visual asset must be cropped from that page.
+- A page with fewer than 80 non-whitespace characters after cleaning and clear visual density should be flagged for manual image review.
+- OCR is not run on decorative or irrelevant pages.
+
+### Stage 3: Fact extraction
+
+Extraction subagents read source index records plus cleaned page text and emit record files under `.tmp-analysis/zafu-content-orchestration/extractions/`.
+
+Each extraction record must already be classified against the local content model. `Candidate topic` alone is not sufficient.
+
+Required fields per extraction record:
+
+- `record_id`
+- `source_id`
+- `source_file`
+- `page_start`
+- `page_end`
+- `section_slug`
+- `topic_slug`
+- `content_type`
+- `timeliness`
+- `audience`
+- `campus`
+- `stage`
+- `block_type`
+- `block_title`
+- `fact_kind`
+- `fact_text`
+- `supporting_evidence`
+- `contacts`
+- `entry_links`
+- `new_student_reuse`: `general_reusable|new_student_only|needs_review`
+- `suggested_output`: `topic_index|topic_details|secondary_topic_index|secondary_topic_detail|exclude`
+- `needs_validation`
+- `validation_reason`
+- `confidence`
+- `main_agent_notes`
+
+An extraction record is invalid if it omits `section_slug`, `topic_slug`, `content_type`, or the source page span.
+
+### Stage 4: Targeted cross-validation
+
+Validation is mandatory only for facts that actually carry risk. It is not required for every overlapping sentence.
+
+Mandatory validation categories:
+
+- Dates, deadlines, holiday windows, and application windows
+- Office locations, service windows, contact numbers, and named departments
+- System entry paths, button labels, and login routes
+- Fees, percentages, quotas, subsidy amounts, and eligibility conditions
+- Facts promoted from new-student materials into the general module
+- Facts reused across multiple final pages
+- Facts with conflicting wording or conflicting numbers across sources
+
+Facts that do not require mandatory validation:
+
+- Single-source stable overviews that are clearly descriptive rather than procedural
+- Topic introductions and routing summaries
+- Stable facility descriptions with no dates, numbers, or procedural promises
+
+Each validation record must include:
+
+- `validation_id`
+- `record_ids`
+- `issue_type`: `duplicate|conflict|timeliness|contact|path|numeric|reuse_from_new_student`
+- `fact_under_review`
+- `decision`: `keep|merge|discard|needs_main_agent_review`
+- `winning_source_ids`
+- `resolution_text`
+- `confidence`
+
+If a required validation cannot resolve a conflict, the fact is omitted from the final text or reduced to a generic statement that does not assert the disputed detail.
+
+### Stage 5: Draft assembly
+
+Draft subagents consume extracted records plus validation results and write draft bundles under `.tmp-analysis/zafu-content-orchestration/drafts/`.
+
+Each topic draft bundle must contain:
+
+- `drafts/{section_slug}__{topic_slug}.md`
+- `drafts/{section_slug}__{topic_slug}.sources.json`
+
+Each draft must already follow the local content model and template choice:
+
+- `guide`
+- `service`
+- `process`
+- `faq`
+- `tool`
+- `map`
+- `topic`
+- `notice`
+
+Required metadata for each draft page:
+
+- `title`
+- `slug`
+- `section_slug`
+- `topic_slug`
+- `content_type`
+- `timeliness`
+- `audience`
+- `campus`
+- `stage`
+- `summary`
+- `source_docs`
+- `cross_verified_by`
+- `last_verified_at`
+
+Draft body rules:
+
+- Every `topic/index.md` draft has 4 to 8 `##` headings.
+- Section homepages remain overview and routing only.
+- A `notice` or strongly time-bounded flow may be proposed as a `details/` child page only when the content is long, independent, and not suitable as a short subsection inside the parent page.
+
+### Stage 6: Final write
+
+The main agent alone writes final Markdown, chooses whether to materialize `details/`, and copies approved images into final `assets/`.
+
+Final page rules:
+
+- Stable knowledge belongs in primary topic pages.
+- Term, annual, temporary, or dated content belongs in `topics` or a `details/` page.
+- A dated notice may contribute a stable summary to a primary topic page only when the stable rule is explicit in the source and either cross-validated or clearly evergreen.
+- New-student-only facts remain excluded unless the extraction record is marked `general_reusable` or the main agent resolves a `needs_review` decision in favor of reuse.
+
+### Stage 7: Verification and audit export
+
+After final write, the main agent derives and commits the audit package under `docs/superpowers/reports/zafu-content/`.
+
+The required final audit files are:
+
+- `source-index.json`: all source-level metadata after canonicalization
+- `duplicate-groups.json`: canonical source plus exact duplicates and variant candidates
+- `source-coverage.json`: one record per original PDF with status such as `covered`, `partially_reused`, `excluded`, `exact_duplicate`, or `variant_superseded`
+- `page-sources.json`: mapping from final page and subsection heading to `record_id` and source pages
+- `image-manifest.json`: provenance and mount point for every kept image
+
+## Content Placement Rules
+
+Placement decisions follow these rules:
+
+- Stable campus knowledge goes to the 21 primary topic pages.
+- Recurring time-bounded clusters go to the four secondary topics under `topics/`.
+- Individual dated notices or batch-specific flows go to `details/` only when they are long enough and independent enough to deserve their own page.
+- Section homepages and the module homepage summarize and route. They do not absorb detailed operational content.
+- Large mixed PDFs must be split by reusable subject, not copied as one page.
+
+Examples:
+
+- A logistics handbook can feed `logistics-hall`, `campus-card`, `repair`, `utilities`, and `holiday-stay`.
+- A graduation guide can feed `graduation-leaving` plus stable dormitory clean-out guidance only if the stable portion is clearly separable from the dated batch notice.
+- A new-student FAQ can feed general FAQ or routing text only when the extracted fact is still valid for non-new students and is treated as reusable rather than freshman-specific.
+
+## Image Rules
+
+Images are kept only when they directly support a specific subsection and cannot be communicated as clearly by text alone.
+
+Keep candidates:
+
+- Campus maps
+- Building or service-window location diagrams
+- Process diagrams
+- Screenshots that clarify a navigation path in app or system flows
+
+Discard candidates:
+
+- Decorative photos
+- Advertisements and coupon banners
+- Repeated screenshots
+- Pages that only restate text already captured cleanly
+- Screenshots whose usefulness depends on a dated banner, temporary button, or year-specific notice
+
+Image file rules:
+
+- Stage crops first under `.tmp-analysis/zafu-content-orchestration/crops/`
+- Final filenames use deterministic names such as `{topic_slug}-{source_id}-p{page}-{label}.png`
+- Final path is `src/content/strategy/zafu/{section_slug}/{topic_slug}/assets/`
+- Every kept image must have a source page and mounted heading recorded in `image-manifest.json`
 
 ## Quality Gates
 
-Before final completion:
+Before completion:
 
-- Every source PDF must be represented in a coverage record as covered, duplicate, partially reused, or excluded.
-- Exact duplicate groups must identify the canonical source and duplicate filenames.
-- Each final topic page must have 4 to 8 `##` headings.
-- Section pages must remain overview and routing pages.
-- All final facts must trace to local source PDFs and page numbers.
-- Overlapping facts must have at least one cross-validation pass.
-- Images referenced in Markdown must exist on disk.
-- Each kept image must map to a specific subsection and have a source page.
-- No external material may appear in final text.
-- No unsupported expansion or invented contact, time, location, URL, or policy may appear.
+- All 32 base Markdown files exist.
+- Every source PDF is represented in `source-coverage.json`.
+- Exact duplicate groups identify canonical source and duplicate filenames.
+- Variant candidates remain distinct until explicitly resolved.
+- Every final topic page has 4 to 8 `##` headings.
+- Section pages remain overview and routing pages.
+- Final metadata fields match the local content model for the selected page type.
+- Every final subsection in `page-sources.json` maps to at least one extracted source record.
+- Every mandatory-validation fact has a corresponding validation record.
+- Images referenced in Markdown exist on disk.
+- Every kept image maps to one specific subsection and one source page.
+- No external material appears in final text.
+- No unsupported expansion or invented contact, time, location, URL, or policy appears.
+- No final page contains unresolved placeholders such as `TODO`, `TBD`, or missing source markers.
 
 ## Initial Source Findings
 
-The initial local scan found 40 PDF files under `doc/源材料`. All sampled PDFs were text-extractable through `pypdf` on the first three pages.
+The initial local scan found 40 PDF files under `doc/源材料`. Sampled PDFs were text-extractable through `pypdf` on the first three pages, but raw extraction is noisy because many files contain watermarks, export banners, coupon fragments, screenshots, and image-heavy layouts. That is why Stage 2 includes an explicit cleaning and visual-classification pass instead of assuming raw `pypdf` output is publication-ready evidence.
 
 Exact duplicate groups found by content hash:
 
@@ -150,8 +398,18 @@ Exact duplicate groups found by content hash:
 - `初见•新程｜新生必看！智慧浙农林App全攻略，一键解锁校园便捷生活 (1).pdf` and `初见•新程｜新生必看！智慧浙农林App全攻略，一键解锁校园便捷生活.pdf`
 - `最全攻略，一键收藏！浙江农林大学师生寒假留校指南 (1).pdf` and `最全攻略，一键收藏！浙江农林大学师生寒假留校指南 (2).pdf`
 
-One similarly titled寒假留校 PDF has a different hash and page count, so it must be treated as a distinct source until validation decides whether it is an older, shorter, or transformed version.
+One similarly titled 寒假留校 PDF has a different hash and page count, so it must be treated as a `variant_candidate` source until validation decides whether it is an older, shorter, or transformed version.
 
 ## Implementation Handoff
 
-After this design is approved, the next step is to create a concrete implementation plan. The plan should cover PDF text extraction, image inspection and export, structured intermediate artifacts, subagent task batches, final Markdown generation, and verification commands.
+After this design is approved, the next step is to create a concrete implementation plan. The plan must cover:
+
+- Skeleton file creation
+- PDF hashing and indexing
+- Page-text extraction and cleanup
+- Targeted OCR or image review fallback
+- Extraction and validation artifact generation
+- Draft bundle generation
+- Final Markdown and asset writing
+- Audit package export
+- Verification commands for quality gates
