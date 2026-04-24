@@ -105,6 +105,57 @@ class OCRAuditRecord(BaseModel):
     error_message: str
 
 
+class PDFMarkdownVisual(BaseModel):
+    visual_type: str
+    reason: str
+    caption: str
+    crop_box: dict[str, int]
+    confidence: Literal["high", "medium", "low"]
+
+
+class PDFMarkdownPageRecord(BaseModel):
+    source_id: str
+    source_file: str
+    page_number: int = Field(gt=0)
+    page_image: str
+    detected_title: str | None = None
+    clean_markdown: str
+    important_visuals: list[PDFMarkdownVisual]
+    warnings: list[str]
+    model: str
+    base_url: str
+    status: Literal["ok", "failed"]
+    error: str | None = None
+
+
+class PDFMarkdownCropRecord(BaseModel):
+    source_id: str
+    source_file: str
+    page_number: int = Field(gt=0)
+    page_image: str
+    crop_image: str
+    crop_box: list[int]
+    visual_type: str
+    caption: str
+    reason: str
+    confidence: Literal["high", "medium", "low"]
+
+
+class PDFMarkdownAudit(BaseModel):
+    source_id: str
+    source_file: str
+    page_count: int
+    render_dpi: int
+    model: str
+    base_url: str
+    started_at: str
+    finished_at: str
+    successful_pages: int
+    failed_pages: list[int]
+    crop_count: int
+    warnings: list[str]
+
+
 class ExtractionRecord(BaseModel):
     record_id: str
     source_id: str

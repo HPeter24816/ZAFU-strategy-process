@@ -22,4 +22,5 @@ def build_tmp_subdirs() -> dict[str, Path]:
         "image_decisions": TMP_ROOT / "image-decisions",
         "crops": TMP_ROOT / "crops",
         "drafts": TMP_ROOT / "drafts",
+        "pdf_md": TMP_ROOT / "pdf-md",
     }
